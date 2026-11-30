@@ -5,7 +5,7 @@ import time
 app = FastAPI()
 
 users = ["Alex", "Sam", "Ghost", "Pixel", "404"]
-
+#test api endpoints
 @app.get("/")
 def home():
     return {"message": "Server is alive... barely."}
