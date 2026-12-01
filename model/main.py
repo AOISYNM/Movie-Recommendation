@@ -8,7 +8,7 @@ users = ["Alex", "Sam", "Ghost", "Pixel", "404"]
 #test api endpoints
 @app.get("/")
 def home():
-    return {"message": "Server is alive... barely."}
+    return {"message": "Server is running just fake."}
 
 @app.get("/random")
 def random_number():
