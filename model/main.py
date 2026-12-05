@@ -7,6 +7,7 @@ app = FastAPI()
 users = ["Alex", "Sam", "Ghost", "Pixel", "404"]
 #test api endpoints
 #Five more days left until the end of the semester, and I have to finish this project.
+#Second last day
 @app.get("/")
 def home():
     return {"message": "Server is running just fake."}
