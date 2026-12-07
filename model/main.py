@@ -1,9 +1,10 @@
-from fastapi import FastAPI , HTTPExeption , Query
+from fastapi import FastAPI, HTTPException , Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
 import os
 import pickle
+import httpx
 from typing import Optional, List, Dict, Any, Tuple
 import pandas as pd
 
@@ -111,3 +112,54 @@ async def tmdb_get(path: str, params: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     return r.json()
+
+async def tmdb_cards_from_results(
+    results: List[dict], limit: int = 20
+) -> List[TMDBMovie]:
+    out: List[TMDBMovie] = []
+    for m in (results or [])[:limit]:
+        out.append(
+            TMDBMovie(
+                tmdb_id=int(m["id"]),
+                title=m.get("title") or m.get("name") or "",
+                poster_url=make_img_url(m.get("poster_path")),
+                release_date=m.get("release_date"),
+                vote_average=m.get("vote_average"),
+            )
+        )
+    return out
+
+async def tmdb_movie_details(movie_id: int) -> TMDBMovieDetails:
+    data = await tmdb_get(f"/movie/{movie_id}", {"language": "en-US"})
+    return TMDBMovieDetails(
+        tmdb_id=int(data["id"]),
+        title=data.get("title") or "",
+        overview=data.get("overview"),
+        release_date=data.get("release_date"),
+        poster_url=make_img_url(data.get("poster_path")),
+        backdrop_url=make_img_url(data.get("backdrop_path")),
+        genres=data.get("genres", []) or [],
+    )
+
+
+async def tmdb_search_movies(query: str, page: int = 1) -> Dict[str, Any]:
+    """
+    Raw TMDB response for keyword search (MULTIPLE results).
+    Streamlit will use this for suggestions and grid.
+    """
+    return await tmdb_get(
+        "/search/movie",
+        {
+            "query": query,
+            "include_adult": "false",
+            "language": "en-US",
+            "page": page,
+        },
+    )
+
+async def tmdb_search_first(query: str) -> Optional[dict]:
+    data = await tmdb_search_movies(query=query, page=1)
+    results = data.get("results", [])
+    return results[0] if results else None
+
+
