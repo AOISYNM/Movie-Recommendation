@@ -1,0 +1,42 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies
+node_modules/
+vendor/
+venv/
+.venv/
+__pycache__/
+
+# Build outputs & caches
+dist/
+build/
+out/
+.next/
+.cache/
+*.pyc
+
+# Logs & temporary files
+logs/
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDEs & Editors
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
