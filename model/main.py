@@ -48,3 +48,66 @@ tfidf_matrix: Any = None
 tfidf_obj: Any = None
 
 TITLE_TO_IDX: Optional[Dict[str, int]] = None
+
+
+class TMDBMovie(BaseModel):
+    tmdb_id: int
+    title: str
+    poster_url: Optional[str] = None
+    release_date: Optional[str] = None
+    vote_average: Optional[float] = None
+
+class TMDBMovieDetails(BaseModel):
+    tmdb_id: int
+    title: str
+    overview: Optional[str] = None
+    poster_url: Optional[str] = None
+    release_date: Optional[str] = None
+    backdrop_url: Optional[str] = None  
+    genres : List[dict] = []
+
+
+class TFIDFRecItem(BaseModel):
+    title:str
+    score: float
+    tmdb:Optional[TMDBMovie] = None
+
+class SearchBundleResponse(BaseModel):
+    query: str
+    movie_details :TMDBMovieDetails
+    tfidf_recommendation: List[TFIDFRecItem]
+    genre_recommendation: List[TMDBMovie]
+
+
+def _norm_title(t: str) -> str:
+    return str(t).strip().lower()
+
+def make_img_url(path: Optional[str]) -> Optional[str]:
+    if not path:
+        return None
+    return f"{TMDB_IMG_500}{path}"
+
+async def tmdb_get(path: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Safe TMDB GET:
+    - Network errors -> 502
+    - TMDB API errors -> 502 with detail
+    """
+    q = dict(params)
+    q["api_key"] = TMDB_API_KEY
+
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.get(f"{TMDB_BASE}{path}", params=q)
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=502,
+            detail=f"TMDB request error: {type(e).__name__} | {repr(e)}",
+        )
+
+    if r.status_code != 200:
+        raise HTTPException(
+            status_code=502, detail=f"TMDB error {r.status_code}: {r.text}"
+        )
+
+    return r.json()
