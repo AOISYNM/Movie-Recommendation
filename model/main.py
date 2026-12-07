@@ -134,7 +134,7 @@ app = FastAPI(title="Movie Recommender API", lifespan=lifespan)
 
 origins = [
     o.strip()
-    for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
     if o.strip()
 ]
 
