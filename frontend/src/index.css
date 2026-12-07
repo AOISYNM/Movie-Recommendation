@@ -1,1 +1,100 @@
 @import "tailwindcss";
+
+/* Charcoal canvas, warm off-white type, tungsten-amber accent. */
+:root {
+  --background: #151517;
+  --foreground: #efece5;
+  --card: #1c1c1f;
+  --card-foreground: #efece5;
+  --popover: #1f1f23;
+  --popover-foreground: #efece5;
+  --primary: #f2b53d;
+  --primary-foreground: #1a1405;
+  --secondary: #26262a;
+  --secondary-foreground: #efece5;
+  --muted: #26262a;
+  --muted-foreground: #9a968e;
+  --accent: #232327;
+  --accent-foreground: #efece5;
+  --destructive: #ef6a5e;
+  --border: #2e2e33;
+  --input: #2e2e33;
+  --ring: #f2b53d;
+}
+
+@theme inline {
+  --font-heading: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+  }
+
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+}
+
+/* Dialog (shadcn) animations without extra dependencies. */
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
