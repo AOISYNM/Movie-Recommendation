@@ -1,27 +1,136 @@
-from fastapi import FastAPI, HTTPException , Query
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from dotenv import load_dotenv
+import asyncio
+import logging
 import os
 import pickle
-import httpx
-from typing import Optional, List, Dict, Any, Tuple
-import pandas as pd
-import numpy as np
+from contextlib import asynccontextmanager
+from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
+import numpy as np
+import pandas as pd
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 load_dotenv()
+logger = logging.getLogger("movie-api")
+logging.basicConfig(level=logging.INFO)
+
 TMDB_API_KEY = os.getenv("TMDB_API_KEY")
+if not TMDB_API_KEY:
+    raise RuntimeError("TMDB_API_KEY missing. Set it in .env locally or in Render's Environment tab.")
 
 TMDB_BASE = "https://api.themoviedb.org/3"
 TMDB_IMG_500 = "https://image.tmdb.org/t/p/w500"
 
-if not TMDB_API_KEY:
-    # Don't crash import-time in production
-    raise RuntimeError("TMDB_API_KEY missing. Put it in .env as TMDB_API_KEY=xxxx")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DF_PATH = os.path.join(BASE_DIR, "df.pkl")
+INDICES_PATH = os.path.join(BASE_DIR, "indices.pkl")
+TFIDF_MATRIX_PATH = os.path.join(BASE_DIR, "tfidf_matrix.pkl")
+
+# ---------- Global state (filled at startup) ----------
+http_client: Optional[httpx.AsyncClient] = None
+df: Optional[pd.DataFrame] = None
+TITLES: List[str] = []
+tfidf_matrix: Any = None
+TITLE_TO_IDX: Dict[str, int] = {}
 
 
-app = FastAPI()
+# =========================
+# MODELS
+# =========================
+class Genre(BaseModel):
+    id: int
+    name: str
+
+
+class TMDBMovie(BaseModel):
+    tmdb_id: int
+    title: str
+    poster_url: Optional[str] = None
+    release_date: Optional[str] = None
+    vote_average: Optional[float] = None
+
+
+class TMDBMovieDetails(BaseModel):
+    tmdb_id: int
+    title: str
+    overview: Optional[str] = None
+    poster_url: Optional[str] = None
+    release_date: Optional[str] = None
+    backdrop_url: Optional[str] = None
+    genres: List[Genre] = []
+
+
+class TFIDFRecItem(BaseModel):
+    title: str
+    score: float
+    tmdb: Optional[TMDBMovie] = None
+
+
+class SearchBundleResponse(BaseModel):
+    query: str
+    movie_details: TMDBMovieDetails
+    tfidf_recommendations: List[TFIDFRecItem]
+    genre_recommendations: List[TMDBMovie]
+
+
+# =========================
+# HELPERS
+# =========================
+def _norm_title(t: str) -> str:
+    return str(t).strip().lower()
+
+
+def make_img_url(path: Optional[str]) -> Optional[str]:
+    return f"{TMDB_IMG_500}{path}" if path else None
+
+
+def build_title_to_idx_map(indices: Any) -> Dict[str, int]:
+    """indices.pkl can be a dict or a pandas Series (title -> row index)."""
+    try:
+        return {_norm_title(k): int(v) for k, v in indices.items()}
+    except Exception:
+        raise RuntimeError("indices.pkl must be dict or pandas Series-like (with .items())")
+
+
+# =========================
+# LIFESPAN (replaces deprecated on_event)
+# =========================
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global http_client, df, TITLES, tfidf_matrix, TITLE_TO_IDX
+
+    # Only unpickle files you created yourself - pickle can execute arbitrary code.
+    with open(DF_PATH, "rb") as f:
+        df = pickle.load(f)
+    with open(INDICES_PATH, "rb") as f:
+        indices_obj = pickle.load(f)
+    with open(TFIDF_MATRIX_PATH, "rb") as f:
+        tfidf_matrix = pickle.load(f)
+
+    if "title" not in df.columns:
+        raise RuntimeError("df.pkl must contain a DataFrame with a 'title' column")
+
+    TITLES = df["title"].astype(str).tolist()
+    TITLE_TO_IDX = build_title_to_idx_map(indices_obj)
+
+    # One shared client: connection pooling, API key set once.
+    http_client = httpx.AsyncClient(
+        base_url=TMDB_BASE,
+        timeout=httpx.Timeout(10.0),
+        params={"api_key": TMDB_API_KEY},
+    )
+    logger.info("Startup complete: %d titles loaded", len(TITLES))
+
+    yield
+
+    await http_client.aclose()
+
+
+app = FastAPI(title="Movie Recommender API", lifespan=lifespan)
 
 origins = [
     o.strip()
@@ -32,103 +141,50 @@ origins = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=True,   # only needed if you use cookies
-    allow_methods=["*"],
+    allow_credentials=False,  # no cookies used; keeps CORS config tighter
+    allow_methods=["GET"],    # this API is read-only
     allow_headers=["*"],
 )
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-DF_PATH = os.path.join(BASE_DIR, "df.pkl")
-INDICES_PATH = os.path.join(BASE_DIR, "indices.pkl")
-TFIDF_MATRIX_PATH = os.path.join(BASE_DIR, "tfidf_matrix.pkl")
-TFIDF_PATH = os.path.join(BASE_DIR, "tfidf.pkl")
-
-df: Optional[pd.DataFrame] = None
-indices_obj: Any = None
-tfidf_matrix: Any = None
-tfidf_obj: Any = None
-
-TITLE_TO_IDX: Optional[Dict[str, int]] = None
-
-
-class TMDBMovie(BaseModel):
-    tmdb_id: int
-    title: str
-    poster_url: Optional[str] = None
-    release_date: Optional[str] = None
-    vote_average: Optional[float] = None
-
-class TMDBMovieDetails(BaseModel):
-    tmdb_id: int
-    title: str
-    overview: Optional[str] = None
-    poster_url: Optional[str] = None
-    release_date: Optional[str] = None
-    backdrop_url: Optional[str] = None  
-    genres : List[dict] = []
-
-
-class TFIDFRecItem(BaseModel):
-    title:str
-    score: float
-    tmdb:Optional[TMDBMovie] = None
-
-class SearchBundleResponse(BaseModel):
-    query: str
-    movie_details :TMDBMovieDetails
-    tfidf_recommendation: List[TFIDFRecItem]
-    genre_recommendation: List[TMDBMovie]
-
-
-def _norm_title(t: str) -> str:
-    return str(t).strip().lower()
-
-def make_img_url(path: Optional[str]) -> Optional[str]:
-    if not path:
-        return None
-    return f"{TMDB_IMG_500}{path}"
-
-async def tmdb_get(path: str, params: Dict[str, Any]) -> Dict[str, Any]:
+# =========================
+# TMDB LAYER
+# =========================
+async def tmdb_get(path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
-    Safe TMDB GET:
-    - Network errors -> 502
-    - TMDB API errors -> 502 with detail
+    Safe TMDB GET. Details are logged server-side, not leaked to clients.
+    - network error -> 502
+    - TMDB 404      -> 404
+    - other errors  -> 502
     """
-    q = dict(params)
-    q["api_key"] = TMDB_API_KEY
-
+    assert http_client is not None, "HTTP client not initialised"
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            r = await client.get(f"{TMDB_BASE}{path}", params=q)
+        r = await http_client.get(path, params=params or {})
     except httpx.RequestError as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"TMDB request error: {type(e).__name__} | {repr(e)}",
-        )
+        logger.warning("TMDB request error on %s: %s", path, type(e).__name__)
+        raise HTTPException(status_code=502, detail="Upstream movie service unreachable")
 
+    if r.status_code == 404:
+        raise HTTPException(status_code=404, detail="Not found on TMDB")
     if r.status_code != 200:
-        raise HTTPException(
-            status_code=502, detail=f"TMDB error {r.status_code}: {r.text}"
-        )
+        logger.warning("TMDB error %s on %s", r.status_code, path)
+        raise HTTPException(status_code=502, detail="Upstream movie service error")
 
     return r.json()
 
-async def tmdb_cards_from_results(
-    results: List[dict], limit: int = 20
-) -> List[TMDBMovie]:
-    out: List[TMDBMovie] = []
-    for m in (results or [])[:limit]:
-        out.append(
-            TMDBMovie(
-                tmdb_id=int(m["id"]),
-                title=m.get("title") or m.get("name") or "",
-                poster_url=make_img_url(m.get("poster_path")),
-                release_date=m.get("release_date"),
-                vote_average=m.get("vote_average"),
-            )
+
+def tmdb_cards_from_results(results: List[dict], limit: int = 20) -> List[TMDBMovie]:
+    return [
+        TMDBMovie(
+            tmdb_id=int(m["id"]),
+            title=m.get("title") or m.get("name") or "",
+            poster_url=make_img_url(m.get("poster_path")),
+            release_date=m.get("release_date"),
+            vote_average=m.get("vote_average"),
         )
-    return out
+        for m in (results or [])[:limit]
+    ]
+
 
 async def tmdb_movie_details(movie_id: int) -> TMDBMovieDetails:
     data = await tmdb_get(f"/movie/{movie_id}", {"language": "en-US"})
@@ -139,24 +195,16 @@ async def tmdb_movie_details(movie_id: int) -> TMDBMovieDetails:
         release_date=data.get("release_date"),
         poster_url=make_img_url(data.get("poster_path")),
         backdrop_url=make_img_url(data.get("backdrop_path")),
-        genres=data.get("genres", []) or [],
+        genres=data.get("genres") or [],
     )
 
 
 async def tmdb_search_movies(query: str, page: int = 1) -> Dict[str, Any]:
-    """
-    Raw TMDB response for keyword search (MULTIPLE results).
-    Streamlit will use this for suggestions and grid.
-    """
     return await tmdb_get(
         "/search/movie",
-        {
-            "query": query,
-            "include_adult": "false",
-            "language": "en-US",
-            "page": page,
-        },
+        {"query": query, "include_adult": "false", "language": "en-US", "page": page},
     )
+
 
 async def tmdb_search_first(query: str) -> Optional[dict]:
     data = await tmdb_search_movies(query=query, page=1)
@@ -164,83 +212,25 @@ async def tmdb_search_first(query: str) -> Optional[dict]:
     return results[0] if results else None
 
 
-def build_title_to_idx_map(indices: Any) -> Dict[str, int]:
-    """
-    indices.pkl can be:
-    - dict(title -> index)
-    - pandas Series (index=title, value=index)
-    We normalize into TITLE_TO_IDX.
-    """
-    title_to_idx: Dict[str, int] = {}
-
-    if isinstance(indices, dict):
-        for k, v in indices.items():
-            title_to_idx[_norm_title(k)] = int(v)
-        return title_to_idx
-
-    # pandas Series or similar mapping
-    try:
-        for k, v in indices.items():
-            title_to_idx[_norm_title(k)] = int(v)
-        return title_to_idx
-    except Exception:
-        # last resort: if it's a list-like etc.
-        raise RuntimeError(
-            "indices.pkl must be dict or pandas Series-like (with .items())"
-        )
-
-
-def get_local_idx_by_title(title: str) -> int:
-    global TITLE_TO_IDX
-    if TITLE_TO_IDX is None:
-        raise HTTPException(status_code=500, detail="TF-IDF index map not initialized")
-    key = _norm_title(title)
-    if key in TITLE_TO_IDX:
-        return int(TITLE_TO_IDX[key])
-    raise HTTPException(
-        status_code=404, detail=f"Title not found in local dataset: '{title}'"
+async def genre_recommendations(details: TMDBMovieDetails, limit: int) -> List[TMDBMovie]:
+    """Popular movies in the first genre of the given movie (shared by 2 routes)."""
+    if not details.genres:
+        return []
+    discover = await tmdb_get(
+        "/discover/movie",
+        {
+            "with_genres": details.genres[0].id,
+            "language": "en-US",
+            "sort_by": "popularity.desc",
+            "page": 1,
+        },
     )
-
-
-def tfidf_recommend_titles(
-    query_title: str, top_n: int = 10
-) -> List[Tuple[str, float]]:
-    """
-    Returns list of (title, score) from local df using cosine similarity on TF-IDF matrix.
-    Safe against missing columns/rows.
-    """
-    global df, tfidf_matrix
-    if df is None or tfidf_matrix is None:
-        raise HTTPException(status_code=500, detail="TF-IDF resources not loaded")
-
-    idx = get_local_idx_by_title(query_title)
-
-    # query vector
-    qv = tfidf_matrix[idx]
-    scores = (tfidf_matrix @ qv.T).toarray().ravel()
-
-    # sort descending
-    order = np.argsort(-scores)
-
-    out: List[Tuple[str, float]] = []
-    for i in order:
-        if int(i) == int(idx):
-            continue
-        try:
-            title_i = str(df.iloc[int(i)]["title"])
-        except Exception:
-            continue
-        out.append((title_i, float(scores[int(i)])))
-        if len(out) >= top_n:
-            break
-    return out
+    cards = tmdb_cards_from_results(discover.get("results", []), limit=limit + 1)
+    return [c for c in cards if c.tmdb_id != details.tmdb_id][:limit]
 
 
 async def attach_tmdb_card_by_title(title: str) -> Optional[TMDBMovie]:
-    """
-    Uses TMDB search by title to fetch poster for a local title.
-    If not found, returns None (never crashes the endpoint).
-    """
+    """Fetch poster/card for a local title. Returns None on any failure."""
     try:
         m = await tmdb_search_first(title)
         if not m:
@@ -256,35 +246,39 @@ async def attach_tmdb_card_by_title(title: str) -> Optional[TMDBMovie]:
         return None
 
 
+async def attach_cards_concurrently(titles: List[str]) -> List[Optional[TMDBMovie]]:
+    sem = asyncio.Semaphore(6)  # be polite to TMDB's rate limit
+
+    async def one(t: str):
+        async with sem:
+            return await attach_tmdb_card_by_title(t)
+
+    return await asyncio.gather(*(one(t) for t in titles))
+
+
 # =========================
-# STARTUP: LOAD PICKLES
+# TF-IDF LAYER
 # =========================
-@app.on_event("startup")
-def load_pickles():
-    global df, indices_obj, tfidf_matrix, tfidf_obj, TITLE_TO_IDX
+def tfidf_recommend_titles(query_title: str, top_n: int = 10) -> List[Tuple[str, float]]:
+    if tfidf_matrix is None or not TITLES:
+        raise HTTPException(status_code=500, detail="TF-IDF resources not loaded")
 
-    # Load df
-    with open(DF_PATH, "rb") as f:
-        df = pickle.load(f)
+    key = _norm_title(query_title)
+    if key not in TITLE_TO_IDX:
+        raise HTTPException(status_code=404, detail=f"Title not found in local dataset: '{query_title}'")
+    idx = TITLE_TO_IDX[key]
 
-    # Load indices
-    with open(INDICES_PATH, "rb") as f:
-        indices_obj = pickle.load(f)
+    res = tfidf_matrix @ tfidf_matrix[idx].T
+    scores = (res.toarray() if hasattr(res, "toarray") else np.asarray(res)).ravel().astype(float)
+    scores[idx] = -1.0  # exclude the query movie itself
 
-    # Load TF-IDF matrix (usually scipy sparse)
-    with open(TFIDF_MATRIX_PATH, "rb") as f:
-        tfidf_matrix = pickle.load(f)
+    k = min(top_n, len(scores) - 1)
+    if k <= 0:
+        return []
+    top = np.argpartition(-scores, k - 1)[:k]       # O(n) instead of full sort
+    top = top[np.argsort(-scores[top])]             # sort only the top k
 
-    # Load tfidf vectorizer (optional, not used directly here)
-    with open(TFIDF_PATH, "rb") as f:
-        tfidf_obj = pickle.load(f)
-
-    # Build normalized map
-    TITLE_TO_IDX = build_title_to_idx_map(indices_obj)
-
-    # sanity
-    if df is None or "title" not in df.columns:
-        raise RuntimeError("df.pkl must contain a DataFrame with a 'title' column")
+    return [(TITLES[int(i)], float(scores[int(i)])) for i in top if int(i) < len(TITLES)]
 
 
 # =========================
@@ -295,157 +289,84 @@ def health():
     return {"status": "ok"}
 
 
-# ---------- HOME FEED (TMDB) ----------
 @app.get("/home", response_model=List[TMDBMovie])
 async def home(
     category: str = Query("popular"),
     limit: int = Query(24, ge=1, le=50),
 ):
-    """
-    Home feed for Streamlit (posters).
-    category:
-      - trending (trending/movie/day)
-      - popular, top_rated, upcoming, now_playing  (movie/{category})
-    """
-    try:
-        if category == "trending":
-            data = await tmdb_get("/trending/movie/day", {"language": "en-US"})
-            return await tmdb_cards_from_results(data.get("results", []), limit=limit)
-
-        if category not in {"popular", "top_rated", "upcoming", "now_playing"}:
-            raise HTTPException(status_code=400, detail="Invalid category")
-
+    """category: trending | popular | top_rated | upcoming | now_playing"""
+    if category == "trending":
+        data = await tmdb_get("/trending/movie/day", {"language": "en-US"})
+    elif category in {"popular", "top_rated", "upcoming", "now_playing"}:
         data = await tmdb_get(f"/movie/{category}", {"language": "en-US", "page": 1})
-        return await tmdb_cards_from_results(data.get("results", []), limit=limit)
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Home route failed: {e}")
+    else:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    return tmdb_cards_from_results(data.get("results", []), limit=limit)
 
 
-# ---------- TMDB KEYWORD SEARCH (MULTIPLE RESULTS) ----------
 @app.get("/tmdb/search")
 async def tmdb_search(
-    query: str = Query(..., min_length=1),
+    query: str = Query(..., min_length=1, max_length=200),
     page: int = Query(1, ge=1, le=10),
 ):
-    """
-    Returns RAW TMDB shape with 'results' list.
-    Streamlit will use it for:
-      - dropdown suggestions
-      - grid results
-    """
+    """Raw TMDB shape with a 'results' list (for suggestions / grid)."""
     return await tmdb_search_movies(query=query, page=page)
 
 
-# ---------- MOVIE DETAILS (SAFE ROUTE) ----------
 @app.get("/movie/id/{tmdb_id}", response_model=TMDBMovieDetails)
 async def movie_details_route(tmdb_id: int):
     return await tmdb_movie_details(tmdb_id)
 
 
-# ---------- GENRE RECOMMENDATIONS ----------
 @app.get("/recommend/genre", response_model=List[TMDBMovie])
 async def recommend_genre(
     tmdb_id: int = Query(...),
     limit: int = Query(18, ge=1, le=50),
 ):
-    """
-    Given a TMDB movie ID:
-    - fetch details
-    - pick first genre
-    - discover movies in that genre (popular)
-    """
     details = await tmdb_movie_details(tmdb_id)
-    if not details.genres:
-        return []
-
-    genre_id = details.genres[0]["id"]
-    discover = await tmdb_get(
-        "/discover/movie",
-        {
-            "with_genres": genre_id,
-            "language": "en-US",
-            "sort_by": "popularity.desc",
-            "page": 1,
-        },
-    )
-    cards = await tmdb_cards_from_results(discover.get("results", []), limit=limit)
-    return [c for c in cards if c.tmdb_id != tmdb_id]
+    return await genre_recommendations(details, limit)
 
 
-# ---------- TF-IDF ONLY (debug/useful) ----------
 @app.get("/recommend/tfidf")
-async def recommend_tfidf(
-    title: str = Query(..., min_length=1),
+def recommend_tfidf(  # plain def: FastAPI runs it in a threadpool, so it won't block the event loop
+    title: str = Query(..., min_length=1, max_length=200),
     top_n: int = Query(10, ge=1, le=50),
 ):
-    recs = tfidf_recommend_titles(title, top_n=top_n)
-    return [{"title": t, "score": s} for t, s in recs]
+    return [{"title": t, "score": s} for t, s in tfidf_recommend_titles(title, top_n)]
 
 
-# ---------- BUNDLE: Details + TF-IDF recs + Genre recs ----------
 @app.get("/movie/search", response_model=SearchBundleResponse)
 async def search_bundle(
-    query: str = Query(..., min_length=1),
+    query: str = Query(..., min_length=1, max_length=200),
     tfidf_top_n: int = Query(12, ge=1, le=30),
     genre_limit: int = Query(12, ge=1, le=30),
 ):
-    """
-    This endpoint is for when you have a selected movie and want:
-      - movie details
-      - TF-IDF recommendations (local) + posters
-      - Genre recommendations (TMDB) + posters
-
-    NOTE:
-    - It selects the BEST match from TMDB for the given query.
-    - If you want MULTIPLE matches, use /tmdb/search
-    """
+    """Best TMDB match for `query` + details + TF-IDF recs + genre recs."""
     best = await tmdb_search_first(query)
     if not best:
-        raise HTTPException(
-            status_code=404, detail=f"No TMDB movie found for query: {query}"
-        )
+        raise HTTPException(status_code=404, detail=f"No TMDB movie found for query: {query}")
 
-    tmdb_id = int(best["id"])
-    details = await tmdb_movie_details(tmdb_id)
+    details = await tmdb_movie_details(int(best["id"]))
 
-    # 1) TF-IDF recommendations (never crash endpoint)
-    tfidf_items: List[TFIDFRecItem] = []
-
+    # TF-IDF recs: try TMDB's title first, then the raw query. Never fail the endpoint.
     recs: List[Tuple[str, float]] = []
-    try:
-        # try local dataset by TMDB title
-        recs = tfidf_recommend_titles(details.title, top_n=tfidf_top_n)
-    except Exception:
-        # fallback to user query
+    for candidate in (details.title, query):
         try:
-            recs = tfidf_recommend_titles(query, top_n=tfidf_top_n)
-        except Exception:
-            recs = []
+            recs = await run_in_threadpool(tfidf_recommend_titles, candidate, tfidf_top_n)
+            break
+        except HTTPException:
+            continue
 
-    for title, score in recs:
-        card = await attach_tmdb_card_by_title(title)
-        tfidf_items.append(TFIDFRecItem(title=title, score=score, tmdb=card))
+    # Run TMDB poster lookups + genre discovery concurrently
+    cards, genre_recs = await asyncio.gather(
+        attach_cards_concurrently([t for t, _ in recs]),
+        genre_recommendations(details, genre_limit),
+    )
 
-    # 2) Genre recommendations (TMDB discover by first genre)
-    genre_recs: List[TMDBMovie] = []
-    if details.genres:
-        genre_id = details.genres[0]["id"]
-        discover = await tmdb_get(
-            "/discover/movie",
-            {
-                "with_genres": genre_id,
-                "language": "en-US",
-                "sort_by": "popularity.desc",
-                "page": 1,
-            },
-        )
-        cards = await tmdb_cards_from_results(
-            discover.get("results", []), limit=genre_limit
-        )
-        genre_recs = [c for c in cards if c.tmdb_id != details.tmdb_id]
+    tfidf_items = [
+        TFIDFRecItem(title=t, score=s, tmdb=card)
+        for (t, s), card in zip(recs, cards)
+    ]
 
     return SearchBundleResponse(
         query=query,
