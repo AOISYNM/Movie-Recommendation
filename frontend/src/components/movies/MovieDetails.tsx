@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, CalendarDays, Film, Maximize2, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CalendarDays, Film, Maximize2, RefreshCw, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SimilarIcon } from "@/components/ui/similar-icon";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatReleaseDate, resizeTmdbImage } from "@/lib/utils";
@@ -112,7 +113,7 @@ function DetailsHero({
                       src={poster}
                       alt={`Poster for ${details.title}`}
                       onError={() => setPosterFailed(true)}
-                      className="aspect-[2/3] w-full object-cover"
+                      className="aspect-[2/3] w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105 motion-reduce:transition-none motion-reduce:group-hover:scale-100"
                     />
                     <span className="absolute bottom-2 right-2 rounded-sm bg-background/80 p-1.5 opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                       <Maximize2 className="size-3.5" aria-hidden />
@@ -171,7 +172,7 @@ function DetailsHero({
 
             {onExplore && (
               <Button size="lg" onClick={onExplore} className="mt-8">
-                <Sparkles />
+                <SimilarIcon />
                 Find similar films
               </Button>
             )}

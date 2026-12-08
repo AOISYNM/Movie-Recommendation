@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Charcoal canvas, warm off-white type, tungsten-amber accent. */
+/* Charcoal canvas, warm off-white type, signal-green accent. */
 :root {
   --background: #151517;
   --foreground: #efece5;
@@ -8,8 +8,8 @@
   --card-foreground: #efece5;
   --popover: #1f1f23;
   --popover-foreground: #efece5;
-  --primary: #f2b53d;
-  --primary-foreground: #1a1405;
+  --primary: #58c67d;
+  --primary-foreground: #06170d;
   --secondary: #26262a;
   --secondary-foreground: #efece5;
   --muted: #26262a;
@@ -19,12 +19,12 @@
   --destructive: #ef6a5e;
   --border: #2e2e33;
   --input: #2e2e33;
-  --ring: #f2b53d;
+  --ring: #58c67d;
 }
 
 @theme inline {
-  --font-heading: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);

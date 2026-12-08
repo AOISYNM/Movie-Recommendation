@@ -5,7 +5,7 @@ import type { ModelStatus as ModelStatusValue } from "@/types/movie";
 
 const CONFIG: Record<ModelStatusValue, { label: string; dot: string; text: string }> = {
   active: { label: "MODEL ACTIVE", dot: "bg-emerald-400", text: "text-emerald-300" },
-  starting: { label: "MODEL STARTING", dot: "bg-primary", text: "text-primary" },
+  starting: { label: "MODEL STARTING", dot: "bg-sky-400", text: "text-sky-300" },
   inactive: { label: "MODEL INACTIVE", dot: "bg-red-500", text: "text-red-400" },
 };
 

@@ -1,6 +1,7 @@
-import { Layers, Sparkles } from "lucide-react";
+import { Layers } from "lucide-react";
 import { MovieGrid } from "@/components/movies/MovieGrid";
 import { Badge } from "@/components/ui/badge";
+import { SimilarIcon } from "@/components/ui/similar-icon";
 import type { MovieCardData } from "@/types/movie";
 
 interface RecommendationSectionProps {
@@ -23,7 +24,7 @@ export function RecommendationSection({
   onSelect,
 }: RecommendationSectionProps) {
   const isTfidf = variant === "tfidf";
-  const Icon = isTfidf ? Sparkles : Layers;
+  const Icon = isTfidf ? SimilarIcon : Layers;
 
   const title = isTfidf ? "Similar story and themes" : genreName ? `More ${genreName} films` : "More from this genre";
   const description = isTfidf

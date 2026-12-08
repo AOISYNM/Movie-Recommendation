@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Clapperboard, Film, Loader2, Search, X } from "lucide-react";
+import { Film, Loader2, Play, Search, X } from "lucide-react";
 import { ModelStatus } from "@/components/layout/ModelStatus";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -129,13 +129,16 @@ export function Header({ status, onRetryStatus, onHome, onSubmitSearch, onSelect
         <button
           type="button"
           onClick={handleHome}
-          className="order-1 flex items-center gap-2.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label="Lumen, go to home"
+          className="group/brand order-1 flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="MovieRecommendation, go to home"
         >
-          <span className="flex size-8 items-center justify-center rounded-sm bg-primary text-primary-foreground">
-            <Clapperboard className="size-4" aria-hidden />
+          <span className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-[0_6px_18px_-6px_rgba(88,198,125,0.7)] transition-transform duration-300 group-hover/brand:scale-110">
+            <Play className="size-4 fill-current" aria-hidden />
           </span>
-          <span className="font-heading text-xl font-bold tracking-tight">Lumen</span>
+          <span className="font-heading text-lg tracking-tight sm:text-xl">
+            <span className="font-medium text-foreground/70">Movie</span>
+            <span className="font-extrabold">Recommendation</span>
+          </span>
         </button>
 
         <div className="order-3 w-full md:order-2 md:w-auto md:flex-1 md:max-w-xl" ref={containerRef}>
@@ -230,7 +233,7 @@ export function Header({ status, onRetryStatus, onHome, onSubmitSearch, onSelect
                           onClick={() => selectSuggestion(movie)}
                           onMouseEnter={() => setActiveIndex(index)}
                           className={cn(
-                            "flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors",
+                            "group/option flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors",
                             activeIndex === index ? "bg-accent" : "hover:bg-accent",
                           )}
                         >
@@ -239,7 +242,7 @@ export function Header({ status, onRetryStatus, onHome, onSubmitSearch, onSelect
                               src={thumb}
                               alt=""
                               loading="lazy"
-                              className="h-12 w-8 shrink-0 rounded-sm bg-muted object-cover"
+                              className="h-12 w-8 shrink-0 rounded-sm bg-muted object-cover transition-transform duration-300 group-hover/option:scale-110"
                             />
                           ) : (
                             <span className="flex h-12 w-8 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">

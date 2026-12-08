@@ -23,7 +23,7 @@ export function MovieCard({ movie, onSelect }: MovieCardProps) {
       <div
         className={cn(
           "relative aspect-[2/3] overflow-hidden rounded-sm border border-border bg-card transition-colors",
-          "group-hover:border-primary/70 group-focus-visible:border-primary group-focus-visible:ring-2 group-focus-visible:ring-ring",
+          "group-hover:border-primary/70 group-hover:shadow-[0_18px_40px_-18px_rgba(88,198,125,0.45)] group-focus-visible:border-primary group-focus-visible:ring-2 group-focus-visible:ring-ring",
         )}
       >
         {showPoster ? (
@@ -32,11 +32,11 @@ export function MovieCard({ movie, onSelect }: MovieCardProps) {
             alt={`Poster for ${movie.title}`}
             loading="lazy"
             onError={() => setImageFailed(true)}
-            className="h-full w-full object-cover"
+            className="h-full w-full object-cover transition-transform duration-500 ease-out will-change-transform group-hover:scale-110 group-focus-visible:scale-105 motion-reduce:transition-none motion-reduce:group-hover:scale-100"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center text-muted-foreground">
-            <Film className="size-7" aria-hidden />
+            <Film className="size-7 transition-transform duration-500 group-hover:scale-125" aria-hidden />
             <span className="line-clamp-4 font-heading text-sm leading-snug">{movie.title}</span>
             <span className="text-xs">No poster available</span>
           </div>
